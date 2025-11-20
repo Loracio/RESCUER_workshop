@@ -13,6 +13,11 @@ from .io_utils import (
     read_initial_condition,
     write_field_csv,
 )
+from .logger import (
+    log_simulation_end,
+    log_simulation_start,
+    log_simulation_status,
+)
 from .plotting import plot_field
 from .solver import (
     apply_dirichlet_boundary,
@@ -48,6 +53,12 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Disable plotting of the final field.",
     )
+    parser.add_argument(
+        "--log-interval",
+        type=int,
+        default=100,
+        help="Interval (in steps) for logging simulation status to terminal.",
+    )
     return parser.parse_args()
 
 
@@ -56,6 +67,7 @@ def run_simulation(
     u0: np.ndarray,
     output_dir: str | Path,
     make_plot: bool = True,
+    log_interval: int = 100,
 ) -> None:
     """
     Run the advection–diffusion simulation.
@@ -70,6 +82,8 @@ def run_simulation(
         Output directory.
     make_plot : bool
         Whether to generate a plot of the final field.
+    log_interval : int
+        Interval (in steps) for logging simulation status to terminal.
     """
 
     output_dir = Path(output_dir)
@@ -93,6 +107,20 @@ def run_simulation(
 
     u = u0.copy()
     u = apply_dirichlet_boundary(u, value=0.0)
+    
+    # Calculate and log initial mass
+    initial_mass = u.sum()
+    log_simulation_start(
+        nx=cfg.nx,
+        ny=cfg.ny,
+        D=cfg.D,
+        vx=cfg.vx,
+        vy=cfg.vy,
+        dt=cfg.dt,
+        nsteps=cfg.nsteps,
+        initial_mass=initial_mass,
+    )
+    
     num_outs=0
     csv_path = output_dir / f"field_{num_outs}.csv"
     write_field_csv(csv_path, u)
@@ -109,6 +137,20 @@ def run_simulation(
             dy=1.0,
         )
         u = apply_dirichlet_boundary(u, value=0.0)
+        
+        # Log simulation status at specified intervals
+        if log_interval > 0 and (j + 1) % log_interval == 0:
+            current_time = (j + 1) * cfg.dt
+            log_simulation_status(
+                step=j + 1,
+                current_time=current_time,
+                field=u,
+                D=cfg.D,
+                vx=cfg.vx,
+                vy=cfg.vy,
+                dt=cfg.dt,
+                nsteps=cfg.nsteps,
+            )
 
         if j % 200 == 0:
             csv_path = output_dir / f"field_{j}.csv"
@@ -116,17 +158,33 @@ def run_simulation(
 
             if make_plot:
                 plot_path = output_dir / f"field_{j}.png"
-            title = (
-                f"Advection–diffusion (D={cfg.D}, vx={cfg.vx}, vy={cfg.vy}, "
+                title = (
+                    f"Advection–diffusion (D={cfg.D}, vx={cfg.vx}, vy={cfg.vy}, "
                     f"dt={cfg.dt}, step={j})"
-            )
-            plot_field(u, out_path=plot_path, title=title)
+                )
+                plot_field(u, out_path=plot_path, title=title)
+    
+    # Log final simulation summary
+    final_mass = u.sum()
+    final_time = cfg.nsteps * cfg.dt
+    log_simulation_end(
+        total_steps=cfg.nsteps,
+        final_time=final_time,
+        final_mass=final_mass,
+        initial_mass=initial_mass,
+    )
 
 def main() -> None:
     args = parse_args()
     cfg = load_simple_config(args.config)
     u0 = read_initial_condition(args.ic)
-    run_simulation(cfg, u0, args.output_dir, make_plot=not args.no_plot)
+    run_simulation(
+        cfg,
+        u0,
+        args.output_dir,
+        make_plot=not args.no_plot,
+        log_interval=args.log_interval,
+    )
 
 
 if __name__ == "__main__":
