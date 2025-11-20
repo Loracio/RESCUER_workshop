@@ -48,6 +48,15 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Disable plotting of the final field.",
     )
+    parser.add_argument(
+        "--log-interval",
+        type=int,
+        default=0,
+        help=(
+            "Interval (in iterations) to log simulation diagnostics (mass, min/max, etc). "
+            "Use 0 to disable."
+        ),
+    )
     return parser.parse_args()
 
 
@@ -56,6 +65,7 @@ def run_simulation(
     u0: np.ndarray,
     output_dir: str | Path,
     make_plot: bool = True,
+    log_interval: int = 0,
 ) -> None:
     """
     Run the advection–diffusion simulation.
@@ -93,10 +103,19 @@ def run_simulation(
 
     u = u0.copy()
     u = apply_dirichlet_boundary(u, value=0.0)
-    num_outs=0
+    num_outs = 0
     csv_path = output_dir / f"field_{num_outs}.csv"
     write_field_csv(csv_path, u)
     num_outs += 1
+
+    # Lazy import of rich logger utilities (keeps core dependencies minimal if disabled)
+    from .logging_utils import SimulationLogger  # type: ignore
+    logger = None
+    if log_interval and log_interval > 0:
+        try:
+            logger = SimulationLogger(log_interval=log_interval)
+        except Exception:  # pragma: no cover - fallback safety
+            logger = None
 
     for j in range(cfg.nsteps):
         u = step_advection_diffusion(
@@ -110,6 +129,16 @@ def run_simulation(
         )
         u = apply_dirichlet_boundary(u, value=0.0)
 
+        if logger:
+            logger.maybe_log(
+                step=j,
+                field=u,
+                dt=cfg.dt,
+                D=cfg.D,
+                vx=cfg.vx,
+                vy=cfg.vy,
+            )
+
         if j % 200 == 0:
             csv_path = output_dir / f"field_{j}.csv"
             write_field_csv(csv_path, u)
@@ -118,15 +147,22 @@ def run_simulation(
                 plot_path = output_dir / f"field_{j}.png"
             title = (
                 f"Advection–diffusion (D={cfg.D}, vx={cfg.vx}, vy={cfg.vy}, "
-                    f"dt={cfg.dt}, step={j})"
+                f"dt={cfg.dt}, step={j})"
             )
             plot_field(u, out_path=plot_path, title=title)
+
 
 def main() -> None:
     args = parse_args()
     cfg = load_simple_config(args.config)
     u0 = read_initial_condition(args.ic)
-    run_simulation(cfg, u0, args.output_dir, make_plot=not args.no_plot)
+    run_simulation(
+        cfg,
+        u0,
+        args.output_dir,
+        make_plot=not args.no_plot,
+        log_interval=args.log_interval,
+    )
 
 
 if __name__ == "__main__":
